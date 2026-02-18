@@ -1,0 +1,16 @@
+# Golden Signals PromQL (copy into Grafana panels)
+
+## Traffic (RPS)
+sum(rate(http_requests_total[2m]))
+
+## Errors (5xx) - for podinfo demo app (label is usually code)
+sum(rate(http_requests_total{code=~"5.."}[2m]))
+
+## Latency (p95) - for apps exposing histogram http_request_duration_seconds_bucket
+histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+
+## Saturation (CPU % by node)
+100 - (avg by (instance)(rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100)
+
+## Saturation (Memory % by node)
+(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100

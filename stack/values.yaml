@@ -1,0 +1,11 @@
+# kube-prometheus-stack values override
+# Minimal but practical for a demo.
+
+grafana:
+  # Demo only. For real environments, use a secret or external auth.
+  adminPassword: "admin"
+  defaultDashboardsEnabled: true
+
+prometheus:
+  prometheusSpec:
+    retention: 7d

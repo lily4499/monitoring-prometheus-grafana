@@ -1,0 +1,132 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: prometheus-rule-golden-signals
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: golden-signals.demo-metrics-app
+      rules:
+        # -----------------------
+        # Availability (UP/DOWN)
+        # -----------------------
+        - alert: DemoMetricsAppTargetDown
+          expr: up{namespace="demo", service="demo-metrics-app"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            category: availability
+          annotations:
+            summary: "demo-metrics-app target is DOWN"
+            description: "Prometheus cannot scrape ServiceMonitor target service=demo-metrics-app in namespace=demo for 2 minutes."
+
+        # -----------------------
+        # Traffic (requests/sec)
+        # -----------------------
+        - alert: DemoMetricsAppNoTraffic
+          expr: sum(rate(http_requests_total{namespace="demo", service="demo-metrics-app"}[5m])) < 0.1
+          for: 5m
+          labels:
+            severity: warning
+            category: traffic
+          annotations:
+            summary: "demo-metrics-app traffic is very low"
+            description: "RPS is below 0.1 for 5 minutes for demo-metrics-app. If unexpected, the app may be unreachable or traffic stopped."
+
+        # -----------------------
+        # Errors (5xx ratio)
+        # NOTE: If your metric uses label 'code' instead of 'status', change status -> code.
+        # -----------------------
+        - alert: DemoMetricsAppHigh5xxErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{namespace="demo", service="demo-metrics-app", status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(http_requests_total{namespace="demo", service="demo-metrics-app"}[5m])), 1)
+            ) > 0.05
+          for: 3m
+          labels:
+            severity: critical
+            category: errors
+          annotations:
+            summary: "High 5xx error rate on demo-metrics-app"
+            description: "5xx error ratio > 5% for 3 minutes on demo-metrics-app."
+
+        # -----------------------
+        # Latency (p95)
+        # -----------------------
+        - alert: DemoMetricsAppHighLatencyP95
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (
+                rate(http_request_duration_seconds_bucket{namespace="demo", service="demo-metrics-app"}[5m])
+              )
+            ) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+            category: latency
+          annotations:
+            summary: "High latency p95 on demo-metrics-app"
+            description: "p95 latency > 0.5s for 5 minutes on demo-metrics-app."
+
+        # -----------------------
+        # Saturation (Pod CPU) - requires kubelet/cAdvisor metrics
+        # -----------------------
+        - alert: DemoMetricsAppPodHighCPU
+          expr: |
+            sum by (pod) (
+              rate(container_cpu_usage_seconds_total{
+                namespace="demo",
+                pod=~"demo-metrics-app.*",
+                container!="",
+                image!=""
+              }[5m])
+            ) > 0.8
+          for: 5m
+          labels:
+            severity: warning
+            category: saturation
+          annotations:
+            summary: "demo-metrics-app pod high CPU"
+            description: "demo-metrics-app CPU > 0.8 cores for 5 minutes."
+
+        # -----------------------
+        # Saturation (Pod Memory) - works best if you set memory limits in deployment
+        # -----------------------
+        - alert: DemoMetricsAppPodHighMemory
+          expr: |
+            (
+              container_memory_working_set_bytes{
+                namespace="demo",
+                pod=~"demo-metrics-app.*",
+                container!="",
+                image!=""
+              }
+              /
+              container_spec_memory_limit_bytes{
+                namespace="demo",
+                pod=~"demo-metrics-app.*",
+                container!="",
+                image!=""
+              }
+            ) > 0.90
+            and on(namespace,pod,container)
+            (
+              container_spec_memory_limit_bytes{
+                namespace="demo",
+                pod=~"demo-metrics-app.*",
+                container!="",
+                image!=""
+              } > 0
+            )
+          for: 5m
+          labels:
+            severity: warning
+            category: saturation
+          annotations:
+            summary: "demo-metrics-app pod memory near limit"
+            description: "demo-metrics-app memory > 90% of limit for 5 minutes (requires memory limits in Deployment)."

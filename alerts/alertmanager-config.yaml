@@ -1,0 +1,38 @@
+# alertmanager-config.yaml
+# Creates the Secret that kube-prometheus-stack will use as Alertmanager config:
+# alertmanager.alertmanagerSpec.useExistingSecret: true
+# alertmanager.alertmanagerSpec.configSecret: alertmanager-monitoring-config
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alertmanager-monitoring-config
+  namespace: monitoring
+type: Opaque
+stringData:
+  alertmanager.yaml: |
+    global:
+      resolve_timeout: 5m
+
+    route:
+      receiver: slack-notifications
+      group_by: ['alertname', 'severity']
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 1h
+
+    receivers:
+      - name: slack-notifications
+        slack_configs:
+          - send_resolved: true
+            api_url_file: /etc/alertmanager/secrets/slack-api-url/slack_api_url
+            channel: "#alerts"
+            username: "Alertmanager"
+            title: "[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})"
+            text: |
+              *Alert:* {{ .CommonLabels.alertname }}
+              *Severity:* {{ .CommonLabels.severity }}
+              *Namespace:* {{ .CommonLabels.namespace }}
+              *Summary:* {{ .CommonAnnotations.summary }}
+              *Description:* {{ .CommonAnnotations.description }}
+              *Status:* {{ .Status }}

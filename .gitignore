@@ -1,0 +1,6 @@
+.DS_Store
+.vscode/
+.idea/
+note.txt
+slack-api-url-secret.yaml
+docs/
