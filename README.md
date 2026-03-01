@@ -1,439 +1,358 @@
 
-# Monitoring (Prometheus + Grafana) — Golden Signals Observability (Real “Ops” Scenario)
+# Monitoring with Prometheus + Grafana
 
-In real Ops work, I don’t wait for users to complain. I set up **Prometheus + Grafana** so I can see problems early and react fast using the **Golden Signals**:
+## Golden Signals Observability for Faster Incident Detection
 
-- **Latency** (is it getting slow?)
-- **Traffic** (how much load is coming in?)
-- **Errors** (are requests failing?)
-- **Saturation** (is CPU/memory getting maxed out?)
+## Context
 
-This project uses `kube-prometheus-stack`, so I get:
-- **Built-in cluster dashboards + alerts** (nodes, pods, CPU/memory)
-- My own **Golden Signals dashboards + alerts** for the demo app
-- **Slack notifications** via Alertmanager
+In real operations work, I do not wait for users to tell me something is broken. I build monitoring that gives me visibility before small issues become real incidents.
+
+For this project, I implemented **Prometheus + Grafana monitoring** to track the **Golden Signals** that matter most in production:
+
+* **Latency** — is the application getting slow?
+* **Traffic** — how much load is reaching the service?
+* **Errors** — are requests failing?
+* **Saturation** — are CPU and memory getting exhausted?
+
+I used **kube-prometheus-stack** to deploy a complete monitoring foundation for Kubernetes, including built-in cluster dashboards, alerting components, and application-level metrics visibility. I also integrated **Slack notifications through Alertmanager** so alerts can reach the team in real time.
+
+
 
 ---
 
 ## Problem
 
-A lot of environments feel “fine” until they suddenly aren’t:
+Many environments look healthy until users start reporting problems. Without strong monitoring in place, teams usually discover issues too late.
 
-- Latency spikes start, but nobody notices until users complain
-- Error rate increases (5xx / timeouts), but we don’t have visibility
-- CPU/memory saturation causes slow performance, restarts, or evictions
-- No clear dashboards to tell me what’s happening right now
+Common challenges include:
 
-So the goal is:
+* Latency increases without anyone noticing early
+* Error rates rise, but there is no clear visibility into the cause
+* CPU and memory pressure lead to degraded performance, restarts, or instability
+* Teams lack a single dashboard that explains the current health of the application and the cluster
+* Alerts either do not exist or are not routed to the right place
 
-**Is the app healthy right now? If not — is it latency, traffic, errors, or saturation?**
+The core operational question becomes:
+
+**Is the application healthy right now? If not, is the issue caused by latency, traffic, errors, or resource saturation?**
 
 ---
 
 ## Solution
 
-I built an observability setup using:
+To solve this, I built an observability workflow around:
 
-- **Prometheus** (scrapes + stores metrics)
-- **Grafana** (dashboards + alerts UI)
-- **Alertmanager** (sends alerts to Slack)
-- **kube-prometheus-stack** (CRDs + dashboards + cluster alerts)
-- **Demo app** exposing **`/metrics`**
+* **Prometheus** for metrics collection and storage
+* **Grafana** for dashboards and visual analysis
+* **Alertmanager** for alert routing
+* **Slack integration** for fast notification
+* **kube-prometheus-stack** for Kubernetes monitoring components, dashboards, and rules
+* A **demo application exposing `/metrics`** so Prometheus can scrape application metrics
 
-What I monitor (2 layers):
-1) **Cluster health** (nodes, pods, CPU/memory)
-2) **App Golden Signals** (requests, errors, latency)
+I monitored the environment at two levels:
+
+**1. Cluster health**
+
+* Node health
+* Pod health
+* CPU and memory usage
+* Built-in alerting rules from the monitoring stack
+
+**2. Application Golden Signals**
+
+* Request traffic
+* Error rate
+* Response latency
+* Resource saturation
+
+This gave me both **infrastructure visibility** and **application-level insight**, which is exactly what is needed during incident response.
 
 ---
 
-## Architecture Diagram
+## Architecture
 
 ![Architecture Diagram](screenshots/architecture.png)
 
-> This diagram shows a monitoring flow where users hit the app, **Prometheus scrapes its `/metrics`**, **Grafana visualizes and triggers alerts**, and **Alertmanager sends those alerts to Slack**.
+This architecture shows the full monitoring path:
 
+* Users send requests to the demo application
+* The application exposes metrics through **`/metrics`**
+* **Prometheus** scrapes and stores those metrics
+* **Grafana** visualizes the data through dashboards
+* **Alertmanager** sends important alerts to **Slack**
+* The Kubernetes cluster itself is also monitored for node, pod, CPU, and memory health
 
----
-
-## Step-by-step CLI 
-
-> **Important:** Install `kube-prometheus-stack` **before** applying any `ServiceMonitor`.
-> `ServiceMonitor` only works after the **CRDs** exist.
-CRDs = Custom Resource Definitions.
-
-In simple terms: CRDs add new “custom Kubernetes objects” to your cluster (new kinds that Kubernetes doesn’t have by default).
-
-> **Tools:** `kubectl`, `helm`
-> **Cluster:** Minikube / EKS / any Kubernetes cluster
+This design gives me one place to answer operational questions quickly during an incident.
 
 ---
 
-### 0) Create folders (repo structure)
+## Workflow
 
-```bash
-mkdir -p screenshots demo-app alerts
-```
+## 1. Deploy the monitoring stack
 
----
+**Goal:** Establish a production-style observability foundation before monitoring the application itself.
 
-### 1) Install Prometheus + Grafana stack FIRST (kube-prometheus-stack)
-
-#### 1a) Create monitoring namespace, Apply Slack webhook Secret, Apply Alertmanager config Secret
-
-```bash
-kubectl create namespace monitoring || true
-
-kubectl apply -f alerts/slack-api-url-secret.yaml
-
-kubectl apply -f alerts/alertmanager-config.yaml
-
-
-```
-
-#### 1b) Add Helm repo
-
-```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo update
-```
-
-#### 1c) Install kube-prometheus-stack with Helm values (file #kube-prometheus-values.yaml)
-
-```bash
-helm install monitoring prometheus-community/kube-prometheus-stack \
-  -n monitoring \
-  -f kube-prometheus-values.yaml
-
-```
-
-Wait for pods:
-
-```bash
-kubectl get pods -n monitoring
-kubectl get pods -n monitoring -w
-
-```
+I first deployed the monitoring stack so the cluster had Prometheus, Grafana, Alertmanager, dashboards, and the required CRDs for ServiceMonitor support.
 
 **Screenshot — Monitoring pods ready**
 ![Monitoring pods ready](screenshots/01-monitoring-pods-ready.png)
 
----
-
-#### Verify : Secret mount exists
-
-```bash
-kubectl -n monitoring exec -it alertmanager-monitoring-kube-prometheus-alertmanager-0 \
-  -c alertmanager -- sh -c 'ls -la /etc/alertmanager/secrets/slack-api-url && ls -la /etc/alertmanager/secrets/slack-api-url/slack_api_url'
-```  
-
-
----
-
-
-#### 1d) Confirm ServiceMonitor CRD exists (proof)
-
-```bash
-kubectl get crd | grep servicemonitors
-kubectl api-resources | grep -i servicemonitor
-```
-
-**Screenshot — ServiceMonitor CRD present (proof)**
+**Screenshot — ServiceMonitor CRD present**
 ![ServiceMonitor CRD](screenshots/02-servicemonitor-crd.png)
 
 ---
 
-### 2) Access Prometheus + Grafana
+## 2. Validate monitoring access
 
-#### 2a) List monitoring services (names vary by cluster)
+**Goal:** Confirm the monitoring tools are accessible and ready for investigation work.
 
-```bash
-kubectl get svc -n monitoring
-```
-
-We’ll usually see:
-
-* Prometheus: `monitoring-kube-prometheus-prometheus`
-* Alertmanager: `monitoring-kube-prometheus-alertmanager`
-* Grafana: `monitoring-grafana`
-
-#### 2b) Prometheus port-forward
-
-```bash
-kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
-```
-
-Open:
-
-* `http://localhost:9090`
-
-Go to:
-
-* **Status → Targets** (later you’ll confirm demo app target is UP)
+After the stack was up, I verified access to the Prometheus and Grafana interfaces. This step matters because dashboards and targets are the first places I would go during an incident.
 
 **Screenshot — Prometheus UI open**
 ![Prometheus UI](screenshots/03-prometheus-ui.png)
-
-#### 2c) Grafana port-forward + login
-
-Get Grafana admin password:
-
-```bash
-kubectl get secret -n monitoring monitoring-grafana \
-  -o jsonpath="{.data.admin-password}" | base64 --decode
-echo
-```
-
-Port-forward:
-
-```bash
-kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80
-```
-
-Open:
-
-* `http://localhost:3000`
-
-Login:
-
-* Username: `admin`
-* Password: (decoded secret)
 
 **Screenshot — Grafana login**
 ![Grafana login](screenshots/04-grafana-login.png)
 
 ---
 
-### 3) Deploy the demo app (NOW ServiceMonitor will work)
+## 3. Deploy the demo application with metrics enabled
 
-#### 3a) Create demo namespace
+**Goal:** Put a monitored workload in the cluster and expose measurable application behavior.
 
-```bash
-kubectl create namespace demo || true
-kubectl get ns | grep demo
-```
+I then deployed the demo application along with its service and ServiceMonitor so Prometheus could discover and scrape it properly.
 
-#### 3b) Apply demo app manifests
-
-Repo files:
-
-* `demo-app/deployment.yaml`
-* `demo-app/service.yaml`
-* `demo-app/servicemonitor.yaml`
-
-```bash
-kubectl apply -f demo-app/ -n demo
-kubectl get pods -n demo
-kubectl get svc -n demo
-kubectl get servicemonitor -n demo
-```
-
-**Important: ServiceMonitor label**
-The `demo-app/servicemonitor.yaml` should include this so it matches the Helm release name:
-
-```yaml
-metadata:
-  labels:
-    release: monitoring
-```
-
-**Screenshot — Demo app pods + service + ServiceMonitor created**
+**Screenshot — Demo app pods, service, and ServiceMonitor created**
 ![Demo app running](screenshots/05-demo-app-running.png)
 
-#### 3c) Verify app is reachable + metrics work
-
-Port-forward:
-
-```bash
-kubectl port-forward -n demo svc/demo-metrics-app 8080:80
-```
-
-Open:
-
-* `http://localhost:8080`
-* `http://localhost:8080/metrics`
-
-**Screenshot — Demo app + /metrics endpoint**
+**Screenshot — Demo app and metrics endpoint working**
 ![Demo metrics](screenshots/06-demo-app-metrics.png)
 
 ---
 
-### 4) Verify Prometheus is scraping the demo app
+## 4. Prove Prometheus is scraping live application metrics
 
-In Prometheus UI, run:
+**Goal:** Confirm metrics collection is working end-to-end.
 
-```promql
-up
-```
-
-Look for your demo app target (example: `demo-metrics-app`).
-Then run:
-
-```promql
-http_requests_total
-```
-
-If you see results: ✅ app metrics are coming in.
+Once the application was live, I validated that Prometheus could see the target and collect metrics successfully. This proves the monitoring pipeline is not just installed, but operational.
 
 **Screenshot — Prometheus targets show demo app UP**
 ![Targets UP](screenshots/07-prometheus-targets-up.png)
 
 ---
 
-### 5) Cluster Health dashboards + alerts (nodes, pods, CPU/memory)
+## 5. Review built-in cluster dashboards and alert coverage
 
-This project includes **cluster dashboards + alerts** automatically from `kube-prometheus-stack`.
+**Goal:** Gain immediate visibility into cluster health before focusing on application-specific signals.
 
-#### 5a) Cluster dashboards (Grafana)
+Using the dashboards installed by kube-prometheus-stack, I reviewed the cluster from an operator’s perspective: nodes, pods, CPU, memory, and workload behavior.
 
-In Grafana:
-
-* **Dashboards → Browse**
-
-* Search these (names may vary slightly):
-
-* Cluster resource health (CPU/memory/pods):
-
-* **Kubernetes / Compute Resources / Cluster**
-
-* **Kubernetes / Compute Resources / Namespace (Pods)**
-
-* **Kubernetes / Compute Resources / Namespace (Workloads)**
-
-* **Kubernetes / Compute Resources / Node (Pods)**
-
-* **Kubernetes / Compute Resources / Pod**
-
-* **Kubernetes / Compute Resources / Workload**
-
-* **Kubernetes / Compute Resources / Multi-Cluster**
-
-
-
-* **Node Exporter / Nodes**
-
-**Screenshot — Cluster dashboards list**
+**Screenshot — Cluster dashboards available**
 ![Cluster dashboards list](screenshots/08-cluster-dashboards-list.png)
 
-**Screenshot — Node CPU/Memory dashboard** (open: Kubernetes / Compute Resources / Node (Pods))
+**Screenshot — Node CPU and memory dashboard**
 ![Node dashboard](screenshots/09-node-cpu-mem-dashboard.png)
 
-**Screenshot — Pods CPU/Memory + restarts dashboard** (open: Kubernetes / Compute Resources / Pod)
+**Screenshot — Pod dashboard with workload visibility**
 ![Pods dashboard](screenshots/10-pods-dashboard.png)
-
-#### 5b) Cluster alert rules exist (PrometheusRule objects)
-> This proves the stack installed **cluster alert rules** (nodes/pods/kubelet/etc.) in the `monitoring` namespace.
-
-> List all PrometheusRule objects:
-```bash
-kubectl get prometheusrules -n monitoring
-```
-
-> Pick one rule name and inspect:
-
-* **monitoring-kube-prometheus-kubelet.rules**
-
-* **monitoring-kube-prometheus-node-exporter.rules**
-
-* **monitoring-kube-prometheus-general.rules**
-
-* **monitoring-kube-prometheus-kubernetes-system-kubelet**
-
-> Those built-in rules cover things like:
-
-* **NodeNotReady / NodeDown**
-
-* **CPU / memory pressure**
-
-* **PodCrashLooping / PodNotReady**
-
-* **Deployment replicas mismatch**
-
-* **kubelet / apiserver / etcd alerts**
-
-```bash
-kubectl describe prometheusrule -n monitoring <RULE_NAME> | head -n 140
-kubectl describe prometheusrule -n monitoring monitoring-kube-prometheus-kubelet.rules | head -n 140
-```
 
 **Screenshot — Cluster alert rules present**
 ![Cluster rules](screenshots/11-cluster-alert-rules.png)
 
+This step demonstrates that I am not only monitoring my app, but also validating the health of the platform running it.
+
 ---
 
-### 6) Build Golden Signals dashboard (Grafana)
+## 6. Build Golden Signals dashboards for the application
 
-In Grafana:
+**Goal:** Create focused dashboards that help isolate application health issues fast.
 
-* **Dashboards → New → New dashboard**
-* Add panels using these PromQL queries:
+I created dashboards specifically around the Golden Signals so I could quickly answer the most important operational questions:
 
-#### Traffic (RPS)
-
-```promql
-sum(rate(http_requests_total[2m]))
-```
-
-#### Errors (5xx)
-
-```promql
-sum(rate(http_requests_total{status=~"5.."}[2m]))
-```
-
-#### Latency (p95)
-
-```promql
-histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
-```
-
-#### Saturation — CPU (node)
-
-```promql
-100 - (avg by (instance)(rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100)
-```
-
-#### Saturation — Memory (node)
-
-```promql
-(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100
-```
+* Is traffic increasing?
+* Are errors rising?
+* Is latency getting worse?
+* Is the system saturating?
 
 **Screenshot — Golden Signals dashboard panels**
 ![Golden Signals dashboard](screenshots/12-golden-signals-dashboard.png)
 
+This is the part of the project that turns raw metrics into real operational decision-making.
+
 ---
 
-### 7) Add Golden Signals alert rules (app thresholds)
+## 7. Add alert rules for meaningful application thresholds
 
-Apply alert rules (example file: `alerts/prometheus-rule-golden-signals.yaml`):
+**Goal:** Move from passive visibility to active detection.
 
-```bash
-kubectl apply -f alerts/prometheus-rule-golden-signals.yaml
-kubectl get prometheusrules -n monitoring
-```
+After dashboards were in place, I added Golden Signals alert rules so the system could notify me when conditions crossed meaningful thresholds.
 
 **Screenshot — Golden Signals rules created**
 ![Golden Signals rules](screenshots/13-golden-alert-rules-created.png)
 
+This step is important because dashboards help with investigation, but alerts help with response.
+
 ---
 
-### 8a) Check Set up Slack alerting (Alertmanager → Slack) + simulate a Slack alert
+## 8. Integrate Slack for alert delivery
 
-Alerts are only useful if they reach people. So I wire Alertmanager to **Slack** first.
+**Goal:** Make sure alerts reach people, not just dashboards.
 
+I wired Alertmanager to Slack so incidents could be surfaced in real time where teams already communicate.
 
-
-**Screenshot — Alertmanager Slack config applied**
+**Screenshot — Alertmanager Slack configuration applied**
 ![Alertmanager Slack config](screenshots/14-alertmanager-slack-config.png)
 
-#### 8b) Simulate a Slack alert (manual test)
+**Screenshot — Slack alert received successfully**
+![Slack alert proof](screenshots/15-slack-alert-message.png)
 
-Port-forward Alertmanager:
+This proves the monitoring setup can move from detection to notification without manual effort.
+
+---
+
+## 9. Simulate load and pressure to validate the setup under stress
+
+**Goal:** Prove the monitoring and alerting system works during realistic operational conditions.
+
+I generated traffic and resource pressure to trigger visible changes in dashboards and alerts. This allowed me to test whether the system behaved the way I would expect during a real incident.
+
+**Screenshot — Dashboard showing CPU pressure**
+![Dasborad CPU pressure](screenshots/16-dasborad-CPU-pressure.png)
+
+**Screenshot — Alert firing in monitoring tools**
+![Alert firing](screenshots/17-alert-firing.png)
+
+This final validation step shows the project is not theoretical. It is tested under operational stress.
+
+---
+
+## Business Impact
+
+This project demonstrates strong operational readiness, not just tool installation.
+
+What this setup improves:
+
+* **Earlier issue detection** before users begin reporting failures
+* **Faster root-cause identification** using dashboards built around latency, traffic, errors, and saturation
+* **Reduced incident response time** because alerts are routed directly to Slack
+* **Better production visibility** across both the Kubernetes cluster and the application
+* **Improved reliability** by catching resource pressure and error spikes before they become outages
+* **Stronger engineering maturity** through proactive monitoring instead of reactive troubleshooting
+
+
+
+---
+
+## Troubleshooting
+
+### ServiceMonitor was not recognized
+
+If ServiceMonitor is not available, the monitoring stack was likely not installed first. Since ServiceMonitor depends on CRDs, the stack must be deployed before application monitoring resources.
+
+### Prometheus was not scraping the application
+
+If the target did not appear in Prometheus, common causes included:
+
+* ServiceMonitor labels not matching the Helm release
+* Metrics endpoint not exposed correctly
+* Service selector mismatch
+* Wrong service port mapping
+
+### Targets appeared but stayed DOWN
+
+If a target was discovered but not healthy, I checked:
+
+* whether the `/metrics` endpoint was reachable
+* whether endpoints were correctly attached to the service
+* whether labels and ports matched between service and ServiceMonitor
+
+### Slack alerts did not arrive
+
+If alerts were visible internally but not delivered to Slack, I verified:
+
+* the Slack secret existed correctly
+* Alertmanager was reading the configuration
+* the webhook was valid
+* Alertmanager logs did not show delivery errors
+
+### Alerts were not firing during testing
+
+If load or pressure did not create alerts, I checked:
+
+* whether the rule thresholds were realistic
+* whether the metrics existed in Prometheus
+* whether evaluation windows were too long
+* whether the test traffic or CPU pressure was strong enough to cross thresholds
+
+---
+
+## Useful CLI
+
+These are the most useful commands I used to validate and troubleshoot the project.
+
+### Check monitoring components
+
+```bash
+kubectl get pods -n monitoring
+kubectl get svc -n monitoring
+kubectl get prometheusrules -n monitoring
+```
+
+### Confirm ServiceMonitor support exists
+
+```bash
+kubectl get crd | grep servicemonitors
+kubectl api-resources | grep -i servicemonitor
+```
+
+### Check application resources
+
+```bash
+kubectl get pods -n demo
+kubectl get svc -n demo
+kubectl get servicemonitor -n demo
+kubectl get endpoints -n demo demo-metrics-app
+```
+
+### Inspect ServiceMonitor details
+
+```bash
+kubectl describe servicemonitor -n demo demo-metrics-app
+```
+
+### Check application metrics manually
+
+```bash
+kubectl port-forward -n demo svc/demo-metrics-app 8080:80
+curl -s http://localhost:8080/metrics | head
+```
+
+### Access Prometheus
+
+```bash
+kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
+```
+
+### Access Grafana
+
+```bash
+kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80
+kubectl get secret -n monitoring monitoring-grafana -o jsonpath="{.data.admin-password}" | base64 --decode
+echo
+```
+
+### Check Alertmanager logs
+
+```bash
+ALERT_POD=$(kubectl get pods -n monitoring -o name | grep alertmanager | head -n 1 | cut -d/ -f2)
+kubectl logs -n monitoring "$ALERT_POD" --tail=200
+```
+
+### Send a manual test alert
 
 ```bash
 kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-stack-alertmanager 9093:9093
 ```
-
-Send a test alert:
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
@@ -445,8 +364,8 @@ curl -X POST -H "Content-Type: application/json" \
         "namespace": "demo"
       },
       "annotations": {
-        "summary": "Slack alert test from my monitoring project",
-        "description": "Manual Alertmanager test to prove Slack notifications work."
+        "summary": "Slack alert test from monitoring project",
+        "description": "Manual Alertmanager test to confirm Slack delivery."
       },
       "startsAt": "'"$(date -Iseconds)"'"
     }
@@ -454,140 +373,31 @@ curl -X POST -H "Content-Type: application/json" \
   http://localhost:9093/api/v2/alerts
 ```
 
-**Screenshot — Slack alert received (proof)**
-![Slack alert proof](screenshots/15-slack-alert-message.png)
-
----
-
-### 9) Test monitoring by generating traffic + stress (make real alerts fire)
-
-Now Slack is wired, so when alerts fire, I see them in real time.
-
-#### 9a) Generate traffic
-
-```bash
-while true; do curl -s http://localhost:8080 >/dev/null; done
-```
-
-#### 9b) Create CPU pressure (optional)
+### Create CPU pressure for testing
 
 ```bash
 kubectl run cpu-burn --image=busybox -n demo --restart=Never -- sh -c "while true; do :; done"
 ```
 
-Watch dashboards + alerts, then clean up:
-
-**Screenshot — Dasborad CPU pressure proof**
-![Dasborad CPU pressure ](screenshots/16-dasborad-CPU-pressure.png)
-
-
----
+### Remove test CPU pressure
 
 ```bash
 kubectl delete pod cpu-burn -n demo
 ```
 
-Check:
-
-* Prometheus → **Alerts**
-* Grafana → **Alerting**
-* Slack channel (`#alerts`)
-
-
-**Screenshot — Alert firing proof**
-![Alert firing](screenshots/17-alert-firing.png)
-
-
 ---
 
-## Outcome
+## Cleanup
 
-After this setup:
-
-* I can monitor my Kubernetes environment with real dashboards
-* I have **built-in cluster dashboards + alerts** (nodes/pods/CPU/memory)
-* I built Golden Signals dashboards for the app (latency/traffic/errors/saturation)
-* I proved alerting works:
-
-  * alerts show in Prometheus/Grafana
-  * alerts notify Slack
-
----
-
-## Troubleshooting
-
-### ServiceMonitor error: “no matches for kind ServiceMonitor”
-
-This means you applied ServiceMonitor **before** installing `kube-prometheus-stack`.
-
-Fix:
-
-1. Install stack first
-2. Confirm CRD exists:
+When testing was complete, I cleaned up the environment by removing the test workload and monitoring resources.
 
 ```bash
-kubectl get crd | grep servicemonitors
+kubectl delete pod cpu-burn -n demo --ignore-not-found
+kubectl delete -f demo-app/ -n demo
+helm uninstall monitoring -n monitoring
+kubectl delete namespace demo --ignore-not-found
+kubectl delete namespace monitoring --ignore-not-found
 ```
 
-### Prometheus is not scraping my ServiceMonitor
-
-Common cause: missing label.
-
-Your ServiceMonitor must have:
-
-```yaml
-metadata:
-  labels:
-    release: monitoring
-```
-
-Check:
-
-```bash
-kubectl describe servicemonitor -n demo demo-metrics-app
-```
-
-### Targets are DOWN
-
-Check:
-
-* metrics endpoint works
-* ServiceMonitor selector matches service labels
-* service port name matches ServiceMonitor endpoint port name
-
-```bash
-kubectl get svc -n demo -o yaml | sed -n '1,120p'
-kubectl get endpoints -n demo demo-metrics-app
-curl -s http://localhost:8080/metrics | head
-```
-
-### Slack alert not showing up
-
-1. Secret exists:
-
-```bash
-kubectl get secret -n monitoring alertmanager-slack
-```
-
-2. Alertmanager logs:
-
-```bash
-ALERT_POD=$(kubectl get pods -n monitoring -o name | grep alertmanager | head -n 1 | cut -d/ -f2)
-kubectl logs -n monitoring "$ALERT_POD" --tail=200
-```
-
-3. Re-test manual curl in Step 8d.
-
----
-
-## Tools Used
-
-* Kubernetes (Minikube/EKS)
-* Helm
-* Prometheus
-* Grafana
-* Alertmanager
-* kube-prometheus-stack
-* Slack Incoming Webhook
-
+This keeps the cluster clean and prevents leftover monitoring components from consuming resources after testing is done.
 
